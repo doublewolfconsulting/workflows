@@ -90,6 +90,13 @@ on:
         required: false
         type: number
         default: 20
+      site_audit_all_pages:
+        description: >
+          Run the Playwright audit (console errors, failed requests) on every page in
+          `pages`, not just the homepage. Links found on all pages are checked (up to 40).
+        required: false
+        type: boolean
+        default: false
       concurrency:
         description: 'Pages audited in parallel (each page = 2 PSI requests: mobile + desktop)'
         required: false
@@ -167,6 +174,7 @@ jobs:
           BEDROCK_MODEL_ID: ${{ inputs.bedrock_model_id }}
           GOOGLE_PSI_API_KEY: ${{ secrets.GOOGLE_PSI_API_KEY }}
           SITE_URL: ${{ inputs.site_url }}
+          SITE_AUDIT_ALL_PAGES: ${{ inputs.site_audit_all_pages }}
           PSI_CONCURRENCY: ${{ inputs.concurrency }}
           PSI_JOB_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
           MOBILE_THRESHOLD: ${{ inputs.mobile_threshold }}

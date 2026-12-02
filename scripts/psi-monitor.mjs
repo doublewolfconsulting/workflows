@@ -107,6 +107,8 @@ const RETRY_WAIT_MS = (parseInt(process.env.PSI_RETRY_WAIT_SECONDS) || 45) * 100
 const JOB_TIMEOUT_MINUTES = parseInt(process.env.PSI_JOB_TIMEOUT_MINUTES) || 0;
 const TIME_BUDGET_MS = JOB_TIMEOUT_MINUTES > 0 ? Math.max(1, JOB_TIMEOUT_MINUTES - 8) * 60 * 1000 : 0;
 const STARTED_AT = Date.now();
+// Run the Playwright console/network/link audit on every page in PAGES, not just the homepage.
+const SITE_AUDIT_ALL_PAGES = process.env.SITE_AUDIT_ALL_PAGES === 'true';
 const overBudget = function() { return TIME_BUDGET_MS > 0 && Date.now() - STARTED_AT > TIME_BUDGET_MS; };
 
 // Runs fn over items with at most `limit` in flight; results keep input order.
@@ -470,50 +472,72 @@ async function newStealthPage(browser) {
 // --- Playwright site audit --------------------------------------------------
 
 async function runSiteAudit() {
-  console.log('Running Playwright site audit...');
-  const browser = await chromium.launch({ args: ['--disable-blink-features=AutomationControlled'] });
-  const page = await newStealthPage(browser);
+  // Homepage only by default. With SITE_AUDIT_ALL_PAGES every audited page is opened
+  // (CONCURRENCY at a time, fresh browser each so Cloudflare sees independent visits),
+  // and findings are prefixed with the page path so they can be traced.
+  const targets = SITE_AUDIT_ALL_PAGES ? Array.from(new Set([SITE_URL].concat(PAGES))) : [SITE_URL];
+  const multi = targets.length > 1;
+  console.log('Running Playwright site audit on ' + targets.length + ' page(s)...');
 
   const consoleErrors = [];
   const failedRequests = [];
+  const allLinks = new Set();
+  let homepageFailed = false;
 
-  page.on('console', function(msg) {
-    if (msg.type() === 'error') consoleErrors.push(msg.text());
+  await mapLimit(targets, CONCURRENCY, async function(target) {
+    if (overBudget()) {
+      console.log('Site audit skipped ' + target + ': time budget exceeded');
+      return;
+    }
+    const tag = multi ? '[' + (target.replace(/^https?:\/\/[^/]+/, '') || '/') + '] ' : '';
+    const browser = await chromium.launch({ args: ['--disable-blink-features=AutomationControlled'] });
+    try {
+      const page = await newStealthPage(browser);
+      page.on('console', function(msg) {
+        if (msg.type() === 'error') consoleErrors.push(tag + msg.text());
+      });
+      page.on('pageerror', function(err) {
+        consoleErrors.push(tag + 'JS exception: ' + err.message);
+      });
+      page.on('response', function(res) {
+        if (res.status() >= 400) failedRequests.push(tag + res.status() + ' ' + res.url());
+      });
+
+      try {
+        await page.goto(target, { waitUntil: 'load', timeout: 30000 });
+      } catch (err) {
+        console.error('Playwright navigation failed for ' + target + ': ' + err.message);
+        if (target === SITE_URL) homepageFailed = true;
+        else failedRequests.push(tag + 'navigation failed: ' + err.message);
+        return;
+      }
+
+      // Collect unique internal links
+      const links = await page.evaluate(function(base) {
+        return Array.from(document.querySelectorAll('a[href]'))
+          .map(function(a) { return a.href; })
+          .filter(function(href) { return href.startsWith(base); });
+      }, SITE_URL);
+      links.forEach(function(l) { allLinks.add(l); });
+    } finally {
+      await browser.close();
+    }
   });
-  page.on('pageerror', function(err) {
-    consoleErrors.push('JS exception: ' + err.message);
-  });
-  page.on('response', function(res) {
-    if (res.status() >= 400) failedRequests.push(res.status() + ' ' + res.url());
-  });
 
-  try {
-    await page.goto(SITE_URL, { waitUntil: 'load', timeout: 30000 });
-  } catch (err) {
-    await browser.close();
-    console.error('Playwright navigation failed: ' + err.message);
-    return null;
-  }
+  if (homepageFailed) return null;
 
-  // Collect unique internal links
-  const links = await page.evaluate(function(base) {
-    return Array.from(document.querySelectorAll('a[href]'))
-      .map(function(a) { return a.href; })
-      .filter(function(href) { return href.startsWith(base); })
-      .filter(function(href, i, arr) { return arr.indexOf(href) === i; });
-  }, SITE_URL);
-
-  await browser.close();
-
-  // Check up to 20 internal links for 4xx/5xx using fresh browser navigations.
+  // Check internal links for 4xx/5xx using fresh browser navigations.
   // page.evaluate(fetch()) is blocked by Cloudflare Bot Fight Mode with 403 because
   // JS fetch requests carry Sec-Fetch-Mode: cors/same-origin instead of navigate —
   // these 403s then appear as false console errors and failed requests in audit results.
   // A fresh browser per link with page.goto() carries the correct navigation fingerprint
   // (same approach used in schema validation). waitUntil:'commit' returns as soon as the
   // HTTP response headers arrive so link checks don't wait for full page render.
+  // Links are de-duplicated across pages; the cap is higher when many pages are scanned.
   const brokenLinks = [];
-  await mapLimit(links.slice(0, 20), CONCURRENCY, async function(link) {
+  const linkCap = multi ? 40 : 20;
+  await mapLimit(Array.from(allLinks).slice(0, linkCap), CONCURRENCY, async function(link) {
+    if (overBudget()) return;
     const linkBrowser = await chromium.launch({ args: ['--disable-blink-features=AutomationControlled'] });
     try {
       const linkPage = await newStealthPage(linkBrowser);

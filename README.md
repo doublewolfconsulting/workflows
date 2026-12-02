@@ -398,6 +398,7 @@ jobs:
 | `seo_mobile_threshold` | No | `0` | SEO threshold for mobile. 0 = skip check. |
 | `seo_desktop_threshold` | No | `0` | SEO threshold for desktop. 0 = skip check. |
 | `timeout_minutes` | No | `20` | Job timeout. The script stops starting new PSI calls 8 minutes before it, so a slow run still reports instead of being killed. Pages not audited in time are reported as errors. |
+| `site_audit_all_pages` | No | `false` | Run the Playwright audit (console errors, failed requests) on every page in `pages`, not only the homepage. Findings are prefixed with the page path; links from all pages are de-duplicated and up to 40 checked. |
 | `concurrency` | No | `4` | Pages audited in parallel (each page = 2 PSI requests, mobile + desktop). 4 stays well inside Google's 400 requests / 100 s per-key quota. |
 | `context_files` | No | `CLAUDE.md` | Space-separated repo-relative paths to include in Claude's context when diagnosing failures |
 | `schema_config` | No | (none) | JSON object mapping URLs to arrays of expected JSON-LD type values. Example: `{"https://example.com/":["Organization","WebSite"]}` |
@@ -430,7 +431,7 @@ After every run — pass or fail — a job summary is written to the Actions tab
 
 #### 3. Playwright site audit
 
-Launches a headless Chromium browser against `site_url` (homepage) and captures console errors, failed network requests (4xx/5xx), and broken internal links. Failures indicate something broke in production that PSI alone would not catch.
+Launches a headless Chromium browser against `site_url` (homepage; every page in `pages` when `site_audit_all_pages` is `true`) and captures console errors, failed network requests (4xx/5xx), and broken internal links. Failures indicate something broke in production that PSI alone would not catch.
 
 **Cloudflare Bot Fight Mode compatibility**: the browser runs in stealth mode (`--disable-blink-features=AutomationControlled`, custom user-agent, `navigator.webdriver` removed via `addInitScript`). Internal link checking (up to 20 links, `concurrency` at a time) uses a fresh `chromium.launch()` per link with `page.goto(waitUntil:'commit')` — this carries the correct `Sec-Fetch-Mode: navigate` headers. JS-level `fetch()` from `page.evaluate()` would receive 403s from Cloudflare because those requests use `Sec-Fetch-Mode: cors`, generating false positives.
 
