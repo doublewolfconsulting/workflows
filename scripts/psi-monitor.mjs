@@ -490,7 +490,11 @@ async function runSiteAudit() {
   // Homepage only by default. With SITE_AUDIT_ALL_PAGES every audited page is opened
   // (CONCURRENCY at a time, fresh browser each so Cloudflare sees independent visits),
   // and findings are prefixed with the page path so they can be traced.
-  const targets = SITE_AUDIT_ALL_PAGES ? Array.from(new Set([SITE_URL].concat(PAGES))) : [SITE_URL];
+  // SITE_URL and the homepage entry in PAGES often differ only by a trailing slash; audit it once.
+  const norm = function(u) { return u.replace(/\/+$/, ''); };
+  const targets = SITE_AUDIT_ALL_PAGES
+    ? [SITE_URL].concat(PAGES.filter(function(p) { return norm(p) !== norm(SITE_URL); }))
+    : [SITE_URL];
   const multi = targets.length > 1;
   console.log('Running Playwright site audit on ' + targets.length + ' page(s)...');
 
