@@ -397,6 +397,8 @@ jobs:
 | `best_practices_desktop_threshold` | No | `0` | Best practices threshold for desktop. 0 = skip check. |
 | `seo_mobile_threshold` | No | `0` | SEO threshold for mobile. 0 = skip check. |
 | `seo_desktop_threshold` | No | `0` | SEO threshold for desktop. 0 = skip check. |
+| `timeout_minutes` | No | `20` | Job timeout. The script stops starting new PSI calls 8 minutes before it, so a slow run still reports instead of being killed. Pages not audited in time are reported as errors. |
+| `concurrency` | No | `4` | Pages audited in parallel (each page = 2 PSI requests, mobile + desktop). 4 stays well inside Google's 400 requests / 100 s per-key quota. |
 | `context_files` | No | `CLAUDE.md` | Space-separated repo-relative paths to include in Claude's context when diagnosing failures |
 | `schema_config` | No | (none) | JSON object mapping URLs to arrays of expected JSON-LD type values. Example: `{"https://example.com/":["Organization","WebSite"]}` |
 
@@ -416,7 +418,11 @@ Four checks run on every execution. All must pass or a `site-health` issue is op
 
 Fetches Google PageSpeed Insights for every URL in `pages`, for both mobile and desktop (2 API calls per page). Extracts all four category scores — performance, accessibility, best-practices, SEO — from each response (no extra calls; PSI already returns all four). Checks each score against its configured threshold; a threshold of `0` skips that category.
 
-If any page falls below a threshold, all failing pages are retried together after a single 2-minute wait (not per-page — sequential waits would compound with many pages). Two consecutive failures means the regression is real.
+Pages are audited `concurrency` at a time (default 4), with mobile and desktop for a page running in parallel; 15 pages take a few minutes rather than ~20. Every PSI request has a 120 s timeout. A 429/5xx is retried with backoff; a 400 (usually a permanent problem such as a restricted key) gets one quick retry only.
+
+If any page falls below a threshold, all failing pages are retried together after a single 45-second wait (not per-page). Only the failing strategy (mobile and/or desktop) of each page is re-run. Two consecutive failures means the regression is real.
+
+A page whose PSI call errored, or was skipped because the time budget ran out, has no scores and counts as a failure: it appears as `ERR` in the scores table and the run opens or updates a `site-health` issue. (Previously such pages counted as passing, so a total PSI outage reported "All checks passed".)
 
 #### 2. GitHub Actions job summary
 
@@ -426,7 +432,7 @@ After every run — pass or fail — a job summary is written to the Actions tab
 
 Launches a headless Chromium browser against `site_url` (homepage) and captures console errors, failed network requests (4xx/5xx), and broken internal links. Failures indicate something broke in production that PSI alone would not catch.
 
-**Cloudflare Bot Fight Mode compatibility**: the browser runs in stealth mode (`--disable-blink-features=AutomationControlled`, custom user-agent, `navigator.webdriver` removed via `addInitScript`). Internal link checking uses a fresh `chromium.launch()` per link with `page.goto(waitUntil:'commit')` — this carries the correct `Sec-Fetch-Mode: navigate` headers. JS-level `fetch()` from `page.evaluate()` would receive 403s from Cloudflare because those requests use `Sec-Fetch-Mode: cors`, generating false positives.
+**Cloudflare Bot Fight Mode compatibility**: the browser runs in stealth mode (`--disable-blink-features=AutomationControlled`, custom user-agent, `navigator.webdriver` removed via `addInitScript`). Internal link checking (up to 20 links, `concurrency` at a time) uses a fresh `chromium.launch()` per link with `page.goto(waitUntil:'commit')` — this carries the correct `Sec-Fetch-Mode: navigate` headers. JS-level `fetch()` from `page.evaluate()` would receive 403s from Cloudflare because those requests use `Sec-Fetch-Mode: cors`, generating false positives.
 
 #### 4. Schema validation
 

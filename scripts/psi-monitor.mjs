@@ -93,6 +93,36 @@ const [OWNER, REPO] = (process.env.GITHUB_REPOSITORY || '').split('/');
 
 const sleep = function(ms) { return new Promise(function(r) { setTimeout(r, ms); }); };
 
+// --- Run-time controls ------------------------------------------------------
+// PSI runs are slow (a Lighthouse run per call), so pages are audited concurrently.
+// 4 pages in flight (8 PSI requests: mobile + desktop each) stays well inside Google's
+// 400 requests / 100 s per-key quota.
+const CONCURRENCY = Math.max(1, parseInt(process.env.PSI_CONCURRENCY) || 4);
+// Per-request cap so one hung PSI call can't consume the job's whole timeout.
+const PSI_TIMEOUT_MS = (parseInt(process.env.PSI_REQUEST_TIMEOUT_SECONDS) || 120) * 1000;
+// Wait before re-testing pages that fell below threshold (rules out lab noise).
+const RETRY_WAIT_MS = (parseInt(process.env.PSI_RETRY_WAIT_SECONDS) || 45) * 1000;
+// Stop starting new PSI calls 8 minutes before the job's timeout, leaving room for
+// setup already spent, the site audit, diagnosis and issue creation. 0 = no budget.
+const JOB_TIMEOUT_MINUTES = parseInt(process.env.PSI_JOB_TIMEOUT_MINUTES) || 0;
+const TIME_BUDGET_MS = JOB_TIMEOUT_MINUTES > 0 ? Math.max(1, JOB_TIMEOUT_MINUTES - 8) * 60 * 1000 : 0;
+const STARTED_AT = Date.now();
+const overBudget = function() { return TIME_BUDGET_MS > 0 && Date.now() - STARTED_AT > TIME_BUDGET_MS; };
+
+// Runs fn over items with at most `limit` in flight; results keep input order.
+async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i], i);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 // --- GitHub API helper ------------------------------------------------------
 
 async function gh(method, path, body) {
@@ -119,12 +149,23 @@ async function fetchPSI(pageUrl, strategy, attempt) {
     '?url=' + encodeURIComponent(pageUrl) + '&strategy=' + strategy +
     '&category=performance&category=accessibility&category=best-practices&category=seo' +
     (GOOGLE_PSI_API_KEY ? '&key=' + GOOGLE_PSI_API_KEY : '');
-  const res = await fetch(url);
-  // Retry on 429 (rate limit) and 400/5xx (transient API failures).
-  // Google's PSI API returns 400 when it cannot queue the analysis for a strategy,
-  // which happens transiently under load — not just for bad requests.
-  if ((res.status === 429 || res.status === 400 || res.status >= 500) && attempt < 4) {
-    const wait = attempt * 15000;
+  let res;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(PSI_TIMEOUT_MS) });
+  } catch (err) {
+    // Timeout or network error: retry once, then give up on this page.
+    if (attempt < 2) {
+      console.log('PSI request failed for ' + strategy + ' ' + pageUrl + ' (' + err.message + '), retrying...');
+      return fetchPSI(pageUrl, strategy, attempt + 1);
+    }
+    throw new Error('PSI request failed for ' + strategy + ' ' + pageUrl + ': ' + err.message);
+  }
+  // 429 and 5xx are transient: back off and retry (10s, 20s). A 400 usually means a
+  // permanent problem (restricted key, URL Google cannot fetch), so it gets one quick
+  // retry only. Long retry ladders on a permanent 400 used to burn ~90 s per page.
+  const retries = res.status === 400 ? 2 : 3;
+  if ((res.status === 429 || res.status === 400 || res.status >= 500) && attempt < retries) {
+    const wait = res.status === 400 ? 5000 : attempt * 10000;
     console.log('PSI API ' + res.status + ' for ' + strategy + ' ' + pageUrl + ', retrying in ' + (wait / 1000) + 's...');
     await sleep(wait);
     return fetchPSI(pageUrl, strategy, attempt + 1);
@@ -163,13 +204,27 @@ function checkThresholdFailures(mobile, desktop) {
   return failures;
 }
 
-async function auditPage(pageUrl) {
-  console.log('Fetching PSI for ' + pageUrl + '...');
+// Audits one page. mobile and desktop run in parallel. When `prev` is given (retry
+// pass) only the strategies that failed are re-run; the others are reused.
+async function auditPage(pageUrl, prev) {
+  console.log((prev ? 'Re-testing ' : 'Fetching PSI for ') + pageUrl + '...');
+  if (overBudget()) {
+    const msg = 'skipped: time budget exceeded';
+    console.error('PSI ' + msg + ' for ' + pageUrl);
+    return { pageUrl, mobile: null, desktop: null, mobileData: null, desktopData: null, failures: [], psiError: msg };
+  }
+  const redo = function(strategy) {
+    if (!prev) return true;
+    return prev.failures.some(function(f) { return f.strategy === strategy; });
+  };
   let mobileData, desktopData;
   try {
-    mobileData = await fetchPSI(pageUrl, 'mobile');
-    await sleep(10000);
-    desktopData = await fetchPSI(pageUrl, 'desktop');
+    const out = await Promise.all([
+      redo('mobile')  ? fetchPSI(pageUrl, 'mobile')  : prev.mobileData,
+      redo('desktop') ? fetchPSI(pageUrl, 'desktop') : prev.desktopData,
+    ]);
+    mobileData = out[0];
+    desktopData = out[1];
   } catch (err) {
     console.error('PSI error for ' + pageUrl + ': ' + err.message);
     return { pageUrl, mobile: null, desktop: null, mobileData: null, desktopData: null, failures: [], psiError: err.message };
@@ -205,6 +260,8 @@ function logPageResult(result, isRetry) {
   if (result.failures.length > 0) {
     console.log('FAILURES: ' + result.failures.map(function(f) { return f.category + ' ' + f.strategy + ' ' + f.score + '/' + f.threshold; }).join(', '));
   }
+  // Full Lighthouse detail only for failing pages; passing pages stay one block each.
+  if (result.failures.length === 0) return;
   const mobileLH  = extractLighthouseDetail(result.mobileData);
   const desktopLH = extractLighthouseDetail(result.desktopData);
   if (mobileLH)  { console.log(''); console.log('--- Lighthouse detail (mobile) ---');  console.log(mobileLH); }
@@ -456,7 +513,7 @@ async function runSiteAudit() {
   // (same approach used in schema validation). waitUntil:'commit' returns as soon as the
   // HTTP response headers arrive so link checks don't wait for full page render.
   const brokenLinks = [];
-  for (const link of links.slice(0, 20)) {
+  await mapLimit(links.slice(0, 20), CONCURRENCY, async function(link) {
     const linkBrowser = await chromium.launch({ args: ['--disable-blink-features=AutomationControlled'] });
     try {
       const linkPage = await newStealthPage(linkBrowser);
@@ -469,7 +526,7 @@ async function runSiteAudit() {
     } finally {
       await linkBrowser.close();
     }
-  }
+  });
 
   console.log(
     'Site audit: ' + consoleErrors.length + ' console error(s), ' +
@@ -672,7 +729,7 @@ async function diagnose(failingResults, siteAudit, schemaFailures) {
     try {
       execSync(
         'aws bedrock-runtime invoke-model --model-id "' + BEDROCK_MODEL_ID + '" --region "' + BEDROCK_REGION + '" --content-type application/json --accept application/json --body "fileb://' + reqFile + '" "' + resFile + '"',
-        { stdio: 'inherit' }
+        { stdio: 'inherit', timeout: 5 * 60 * 1000 }
       );
       const bedrockData = JSON.parse(readFileSync(resFile, 'utf8'));
       text = bedrockData.content[0].text;
@@ -696,6 +753,7 @@ async function diagnose(failingResults, siteAudit, schemaFailures) {
         max_tokens: 2048,
         messages: [{ role: 'user', content: prompt.join('\n') }],
       }),
+      signal: AbortSignal.timeout(5 * 60 * 1000),
     });
 
     if (!res.ok) {
@@ -1025,35 +1083,33 @@ async function main() {
 
   console.log('Auditing ' + PAGES.length + ' page(s): ' + PAGES.join(', '));
 
-  // --- First pass: PSI for all pages ---
-  const pageResults = [];
-  for (let i = 0; i < PAGES.length; i++) {
-    const result = await auditPage(PAGES[i]);
-    pageResults.push(result);
-    logPageResult(result, false);
-    // Brief pause between pages to avoid rate limits (skip after last page)
-    if (i < PAGES.length - 1) await sleep(5000);
-  }
+  // --- First pass: PSI for all pages, CONCURRENCY at a time ---
+  const pageResults = await mapLimit(PAGES, CONCURRENCY, function(page) { return auditPage(page); });
+  pageResults.forEach(function(result) { logPageResult(result, false); });
   console.log('');
 
   // --- Batch retry for pages that failed PSI thresholds ---
-  // Flaky lab measurements are common; retry once (waiting 2 min paid once regardless
-  // of how many pages failed) before raising an alarm.
+  // Flaky lab measurements are common; retry once (waiting is paid once regardless
+  // of how many pages failed) before raising an alarm. Only the failing strategy
+  // (mobile and/or desktop) of each page is re-run.
   const failingIndices = pageResults
     .map(function(r, i) { return { r, i }; })
     .filter(function({ r }) { return r.failures.length > 0 && !r.psiError; })
     .map(function({ i }) { return i; });
 
   let psiFlaky = false;
-  if (failingIndices.length > 0) {
-    console.log(failingIndices.length + ' page(s) below threshold. Waiting 2 minutes before retry to rule out lab noise...');
-    await sleep(2 * 60 * 1000);
+  if (failingIndices.length > 0 && !overBudget()) {
+    console.log(failingIndices.length + ' page(s) below threshold. Waiting ' + (RETRY_WAIT_MS / 1000) + 's before retry to rule out lab noise...');
+    await sleep(RETRY_WAIT_MS);
 
-    for (const idx of failingIndices) {
-      const retryResult = await auditPage(PAGES[idx]);
-      pageResults[idx] = retryResult;
-      logPageResult(retryResult, true);
-    }
+    const retried = await mapLimit(failingIndices, CONCURRENCY, function(idx) {
+      return auditPage(PAGES[idx], pageResults[idx]);
+    });
+    failingIndices.forEach(function(idx, n) {
+      // Keep the first-pass result if the retry itself errored or was skipped.
+      if (!retried[n].psiError) pageResults[idx] = retried[n];
+      logPageResult(retried[n], true);
+    });
 
     const stillFailingCount = failingIndices.filter(function(idx) { return pageResults[idx].failures.length > 0; }).length;
     const recoveredCount = failingIndices.length - stillFailingCount;
@@ -1061,6 +1117,8 @@ async function main() {
     if (stillFailingCount === 0) {
       psiFlaky = true;
     }
+  } else if (failingIndices.length > 0) {
+    console.log(failingIndices.length + ' page(s) below threshold; skipping retry (time budget used).');
   }
 
   // --- Schema validation runs before the site audit's link checker makes raw
@@ -1084,7 +1142,9 @@ async function main() {
   writeSummary(pageResults, schemaFailures, siteAudit);
 
   // --- Determine overall pass/fail ---
-  const psiPass = pageResults.every(function(r) { return r.failures.length === 0; });
+  // A page whose PSI call errored or was skipped has no scores, so it cannot count as
+  // passing (it used to, which let a total PSI outage report "All checks passed").
+  const psiPass = pageResults.every(function(r) { return r.failures.length === 0 && !r.psiError; });
   const auditPass = !siteAudit || (
     siteAudit.consoleErrors.length === 0 &&
     siteAudit.failedRequests.length === 0 &&
@@ -1117,7 +1177,7 @@ async function main() {
 
   let diagnosis = '(No ANTHROPIC_API_KEY or Bedrock role set, diagnosis skipped)';
   let patch = null;
-  if (ANTHROPIC_API_KEY || USE_BEDROCK) {
+  if ((ANTHROPIC_API_KEY || USE_BEDROCK) && (failingResults.length > 0 || !auditPass || !schemaPass)) {
     const result = await diagnose(failingResults, siteAudit, schemaFailures);
     if (result) {
       diagnosis = result.diagnosis;

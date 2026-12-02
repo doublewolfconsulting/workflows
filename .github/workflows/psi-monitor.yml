@@ -83,6 +83,18 @@ on:
         description: Bedrock foundation model ID.
         type: string
         default: 'us.anthropic.claude-sonnet-4-6'
+      timeout_minutes:
+        description: >
+          Job timeout. The script stops starting new PSI calls 8 minutes before this and
+          marks any unaudited pages as errors, so a slow run still reports.
+        required: false
+        type: number
+        default: 20
+      concurrency:
+        description: 'Pages audited in parallel (each page = 2 PSI requests: mobile + desktop)'
+        required: false
+        type: number
+        default: 4
     secrets:
       ANTHROPIC_API_KEY:
         required: false
@@ -98,7 +110,7 @@ permissions:
 jobs:
   monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.timeout_minutes }}
     steps:
       - uses: actions/checkout@v7          # caller's repo (context files + git for auto-fix PRs)
 
@@ -155,6 +167,8 @@ jobs:
           BEDROCK_MODEL_ID: ${{ inputs.bedrock_model_id }}
           GOOGLE_PSI_API_KEY: ${{ secrets.GOOGLE_PSI_API_KEY }}
           SITE_URL: ${{ inputs.site_url }}
+          PSI_CONCURRENCY: ${{ inputs.concurrency }}
+          PSI_JOB_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
           MOBILE_THRESHOLD: ${{ inputs.mobile_threshold }}
           DESKTOP_THRESHOLD: ${{ inputs.desktop_threshold }}
           CONTEXT_FILES: ${{ inputs.context_files }}
