@@ -95,9 +95,9 @@ const sleep = function(ms) { return new Promise(function(r) { setTimeout(r, ms);
 
 // --- Run-time controls ------------------------------------------------------
 // PSI runs are slow (a Lighthouse run per call), so pages are audited concurrently.
-// 4 pages in flight (8 PSI requests: mobile + desktop each) stays well inside Google's
+// 3 pages in flight (6 PSI requests: mobile + desktop each) stays well inside Google's
 // 400 requests / 100 s per-key quota.
-const CONCURRENCY = Math.max(1, parseInt(process.env.PSI_CONCURRENCY) || 4);
+const CONCURRENCY = Math.max(1, parseInt(process.env.PSI_CONCURRENCY) || 3);
 // Per-request cap so one hung PSI call can't consume the job's whole timeout.
 const PSI_TIMEOUT_MS = (parseInt(process.env.PSI_REQUEST_TIMEOUT_SECONDS) || 120) * 1000;
 // Wait before re-testing pages that fell below threshold (rules out lab noise).
@@ -145,6 +145,19 @@ async function gh(method, path, body) {
 
 // --- PageSpeed Insights -----------------------------------------------------
 
+// First part of an error response, so a 400 says why (bad key, cannot queue, cannot fetch
+// the URL). Any key= value is masked before it reaches the log.
+async function responseSnippet(res) {
+  try {
+    const text = await res.text();
+    let msg = text;
+    try { msg = (JSON.parse(text).error || {}).message || text; } catch {}
+    return String(msg).replace(/key=[^&\s"']+/g, 'key=***').replace(/\s+/g, ' ').slice(0, 240);
+  } catch {
+    return '';
+  }
+}
+
 async function fetchPSI(pageUrl, strategy, attempt) {
   if (!attempt) attempt = 1;
   const url = 'https://www.googleapis.com/pagespeedonline/v5/runPagespeed' +
@@ -162,17 +175,19 @@ async function fetchPSI(pageUrl, strategy, attempt) {
     }
     throw new Error('PSI request failed for ' + strategy + ' ' + pageUrl + ': ' + err.message);
   }
-  // 429 and 5xx are transient: back off and retry (10s, 20s). A 400 usually means a
-  // permanent problem (restricted key, URL Google cannot fetch), so it gets one quick
-  // retry only. Long retry ladders on a permanent 400 used to burn ~90 s per page.
-  const retries = res.status === 400 ? 2 : 3;
-  if ((res.status === 429 || res.status === 400 || res.status >= 500) && attempt < retries) {
-    const wait = res.status === 400 ? 5000 : attempt * 10000;
-    console.log('PSI API ' + res.status + ' for ' + strategy + ' ' + pageUrl + ', retrying in ' + (wait / 1000) + 's...');
+  // 429, 400 and 5xx are all treated as transient. A 400 from this API is not only a bad
+  // request: Google also returns it when it cannot queue the analysis under load. On
+  // 2 Dec 2026 a 400 retried once after 5 s failed for 10 of 35 pages, while 25 other
+  // pages that got a 400 succeeded on a later attempt. Up to 3 retries, 10 s / 20 s / 30 s
+  // plus a little jitter so parallel pages do not retry in lockstep.
+  const errBody = !res.ok ? await responseSnippet(res) : '';
+  if ((res.status === 429 || res.status === 400 || res.status >= 500) && attempt < 4) {
+    const wait = attempt * 10000 + Math.floor(Math.random() * 3000);
+    console.log('PSI API ' + res.status + ' for ' + strategy + ' ' + pageUrl + ', retrying in ' + Math.round(wait / 1000) + 's...' + (errBody ? ' [' + errBody + ']' : ''));
     await sleep(wait);
     return fetchPSI(pageUrl, strategy, attempt + 1);
   }
-  if (!res.ok) throw new Error('PSI API ' + res.status + ' for ' + strategy + ' ' + pageUrl);
+  if (!res.ok) throw new Error('PSI API ' + res.status + ' for ' + strategy + ' ' + pageUrl + (errBody ? ' [' + errBody + ']' : ''));
   return res.json();
 }
 
@@ -216,7 +231,7 @@ async function auditPage(pageUrl, prev) {
     return { pageUrl, mobile: null, desktop: null, mobileData: null, desktopData: null, failures: [], psiError: msg };
   }
   const redo = function(strategy) {
-    if (!prev) return true;
+    if (!prev || prev.psiError) return true;
     return prev.failures.some(function(f) { return f.strategy === strategy; });
   };
   let mobileData, desktopData;
@@ -475,7 +490,11 @@ async function runSiteAudit() {
   // Homepage only by default. With SITE_AUDIT_ALL_PAGES every audited page is opened
   // (CONCURRENCY at a time, fresh browser each so Cloudflare sees independent visits),
   // and findings are prefixed with the page path so they can be traced.
-  const targets = SITE_AUDIT_ALL_PAGES ? Array.from(new Set([SITE_URL].concat(PAGES))) : [SITE_URL];
+  // SITE_URL and the homepage entry in PAGES often differ only by a trailing slash; audit it once.
+  const norm = function(u) { return u.replace(/\/+$/, ''); };
+  const targets = SITE_AUDIT_ALL_PAGES
+    ? [SITE_URL].concat(PAGES.filter(function(p) { return norm(p) !== norm(SITE_URL); }))
+    : [SITE_URL];
   const multi = targets.length > 1;
   console.log('Running Playwright site audit on ' + targets.length + ' page(s)...');
 
@@ -1115,15 +1134,17 @@ async function main() {
   // --- Batch retry for pages that failed PSI thresholds ---
   // Flaky lab measurements are common; retry once (waiting is paid once regardless
   // of how many pages failed) before raising an alarm. Only the failing strategy
-  // (mobile and/or desktop) of each page is re-run.
+  // (mobile and/or desktop) of each page is re-run; a page whose PSI call errored is
+  // re-run in full, since a transient PSI error says nothing about the page itself.
+  const needsRetry = function(r) { return r.failures.length > 0 || !!r.psiError; };
   const failingIndices = pageResults
     .map(function(r, i) { return { r, i }; })
-    .filter(function({ r }) { return r.failures.length > 0 && !r.psiError; })
+    .filter(function({ r }) { return needsRetry(r) && r.psiError !== 'skipped: time budget exceeded'; })
     .map(function({ i }) { return i; });
 
   let psiFlaky = false;
   if (failingIndices.length > 0 && !overBudget()) {
-    console.log(failingIndices.length + ' page(s) below threshold. Waiting ' + (RETRY_WAIT_MS / 1000) + 's before retry to rule out lab noise...');
+    console.log(failingIndices.length + ' page(s) below threshold or errored. Waiting ' + (RETRY_WAIT_MS / 1000) + 's before retry to rule out lab noise...');
     await sleep(RETRY_WAIT_MS);
 
     const retried = await mapLimit(failingIndices, CONCURRENCY, function(idx) {
@@ -1135,14 +1156,14 @@ async function main() {
       logPageResult(retried[n], true);
     });
 
-    const stillFailingCount = failingIndices.filter(function(idx) { return pageResults[idx].failures.length > 0; }).length;
+    const stillFailingCount = failingIndices.filter(function(idx) { return needsRetry(pageResults[idx]); }).length;
     const recoveredCount = failingIndices.length - stillFailingCount;
     console.log('Retry: ' + recoveredCount + ' recovered (lab noise), ' + stillFailingCount + ' still failing.');
     if (stillFailingCount === 0) {
       psiFlaky = true;
     }
   } else if (failingIndices.length > 0) {
-    console.log(failingIndices.length + ' page(s) below threshold; skipping retry (time budget used).');
+    console.log(failingIndices.length + ' page(s) below threshold or errored; skipping retry (time budget used).');
   }
 
   // --- Schema validation runs before the site audit's link checker makes raw
