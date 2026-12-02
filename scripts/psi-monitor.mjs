@@ -191,14 +191,22 @@ async function fetchPSI(pageUrl, strategy, attempt) {
   return res.json();
 }
 
+// Lighthouse reports a category score of null when a weighted audit in it errors.
+// Math.round(null * 100) is 0, which used to show up as a real "0 / FAIL", so a
+// missing score must stay null.
+function categoryScore(cat) {
+  if (!cat || typeof cat.score !== 'number' || !Number.isFinite(cat.score)) return null;
+  return Math.round(cat.score * 100);
+}
+
 function extractMetrics(data) {
   const audits = data.lighthouseResult.audits;
   const cats = data.lighthouseResult.categories;
   return {
-    performance:      cats.performance       ? Math.round(cats.performance.score * 100)       : null,
-    accessibility:    cats.accessibility     ? Math.round(cats.accessibility.score * 100)     : null,
-    'best-practices': cats['best-practices'] ? Math.round(cats['best-practices'].score * 100) : null,
-    seo:              cats.seo               ? Math.round(cats.seo.score * 100)               : null,
+    performance:      categoryScore(cats.performance),
+    accessibility:    categoryScore(cats.accessibility),
+    'best-practices': categoryScore(cats['best-practices']),
+    seo:              categoryScore(cats.seo),
     lcp: audits['largest-contentful-paint'].displayValue,
     cls: audits['cumulative-layout-shift'].displayValue,
     inp: (audits['interaction-to-next-paint'] || {}).displayValue || 'N/A',
@@ -206,6 +214,22 @@ function extractMetrics(data) {
     si:  audits['speed-index'].displayValue,
     tbt: audits['total-blocking-time'].displayValue,
   };
+}
+
+// Audits in a category that errored (scoreDisplayMode "error"), which is what makes
+// Lighthouse leave the category unscored.
+function erroredAudits(data, category) {
+  const lh = data && data.lighthouseResult;
+  const cat = lh && lh.categories && lh.categories[category];
+  if (!cat || !Array.isArray(cat.auditRefs)) return [];
+  const out = [];
+  for (const ref of cat.auditRefs) {
+    const a = lh.audits[ref.id];
+    if (a && a.scoreDisplayMode === 'error') {
+      out.push(ref.id + (a.errorMessage ? ' (' + String(a.errorMessage).slice(0, 120) + ')' : ''));
+    }
+  }
+  return out;
 }
 
 function checkThresholdFailures(mobile, desktop) {
@@ -274,6 +298,16 @@ function logPageResult(result, isRetry) {
   }
   console.log('CWV mobile:  LCP ' + m.lcp + '  CLS ' + m.cls + '  INP ' + m.inp + '  FCP ' + m.fcp + '  SI ' + m.si + '  TBT ' + m.tbt);
   console.log('CWV desktop: LCP ' + d.lcp + '  CLS ' + d.cls + '  INP ' + d.inp + '  FCP ' + d.fcp + '  SI ' + d.si + '  TBT ' + d.tbt);
+  // A category with no score is not a pass or a fail: say so, and name the audits that errored.
+  for (const [cat, thresholds] of Object.entries(CATEGORY_THRESHOLDS)) {
+    for (const [strategy, scores, data, limit] of [['mobile', m, result.mobileData, thresholds.mobile], ['desktop', d, result.desktopData, thresholds.desktop]]) {
+      if (limit > 0 && scores[cat] === null) {
+        const errs = erroredAudits(data, cat);
+        console.log('NOT SCORED: ' + (catNames[cat] || cat) + ' ' + strategy + ' (Lighthouse returned no score)' +
+          (errs.length > 0 ? ' - errored audits: ' + errs.join('; ') : ''));
+      }
+    }
+  }
   if (result.failures.length > 0) {
     console.log('FAILURES: ' + result.failures.map(function(f) { return f.category + ' ' + f.strategy + ' ' + f.score + '/' + f.threshold; }).join(', '));
   }
