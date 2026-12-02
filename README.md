@@ -399,7 +399,7 @@ jobs:
 | `seo_desktop_threshold` | No | `0` | SEO threshold for desktop. 0 = skip check. |
 | `timeout_minutes` | No | `20` | Job timeout. The script stops starting new PSI calls 8 minutes before it, so a slow run still reports instead of being killed. Pages not audited in time are reported as errors. |
 | `site_audit_all_pages` | No | `false` | Run the Playwright audit (console errors, failed requests) on every page in `pages`, not only the homepage. Findings are prefixed with the page path; links from all pages are de-duplicated and up to 40 checked. |
-| `concurrency` | No | `4` | Pages audited in parallel (each page = 2 PSI requests, mobile + desktop). 4 stays well inside Google's 400 requests / 100 s per-key quota. |
+| `concurrency` | No | `3` | Pages audited in parallel (each page = 2 PSI requests, mobile + desktop). 3 stays well inside Google's 400 requests / 100 s per-key quota. |
 | `context_files` | No | `CLAUDE.md` | Space-separated repo-relative paths to include in Claude's context when diagnosing failures |
 | `schema_config` | No | (none) | JSON object mapping URLs to arrays of expected JSON-LD type values. Example: `{"https://example.com/":["Organization","WebSite"]}` |
 
@@ -419,9 +419,9 @@ Four checks run on every execution. All must pass or a `site-health` issue is op
 
 Fetches Google PageSpeed Insights for every URL in `pages`, for both mobile and desktop (2 API calls per page). Extracts all four category scores — performance, accessibility, best-practices, SEO — from each response (no extra calls; PSI already returns all four). Checks each score against its configured threshold; a threshold of `0` skips that category.
 
-Pages are audited `concurrency` at a time (default 4), with mobile and desktop for a page running in parallel; 15 pages take a few minutes rather than ~20. Every PSI request has a 120 s timeout. A 429/5xx is retried with backoff; a 400 (usually a permanent problem such as a restricted key) gets one quick retry only.
+Pages are audited `concurrency` at a time (default 3), with mobile and desktop for a page running in parallel; 15 pages take a few minutes rather than ~20. Every PSI request has a 120 s timeout. 429, 400 and 5xx responses are all retried up to 3 times (10 s / 20 s / 30 s plus jitter): Google also returns 400 when it cannot queue an analysis under load. Google's error message is logged with each retry and in the final error (any `key=` value is masked).
 
-If any page falls below a threshold, all failing pages are retried together after a single 45-second wait (not per-page). Only the failing strategy (mobile and/or desktop) of each page is re-run. Two consecutive failures means the regression is real.
+If any page falls below a threshold or its PSI call errored, all those pages are retried together after a single 45-second wait (not per-page). For a page below threshold only the failing strategy (mobile and/or desktop) is re-run; a page whose PSI call errored is re-run in full. Two consecutive failures means the regression is real.
 
 A page whose PSI call errored, or was skipped because the time budget ran out, has no scores and counts as a failure: it appears as `ERR` in the scores table and the run opens or updates a `site-health` issue. (Previously such pages counted as passing, so a total PSI outage reported "All checks passed".)
 

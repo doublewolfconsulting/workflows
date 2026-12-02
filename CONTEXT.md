@@ -22,6 +22,10 @@ None.
 
 ## Recently completed
 
+### psi-monitor: restore 400 retries, retry errored pages, log Google's error (2026-12-02)
+
+First full Boreas run after the concurrency fix (35 pages, 7m22s) ended with 10 pages in PSI error. My change had cut a 400 to one retry after 5 s on the assumption that a 400 is permanent; the log showed 39 400s, 25 of those pages succeeding on a later attempt, so a 400 from PSI is often transient (Google cannot queue the analysis under load, which the original code comment already said). Changes: 429/400/5xx all retry up to 3 times (10/20/30 s + jitter); pages whose PSI call errored are included in the batch retry pass and re-run in full (before, only scored pages that fell below threshold were retried, so an errored page stayed an error); Google's error message is logged on every 400 with any `key=` masked; default `concurrency` 4 to 3. Verified with a mocked PSI endpoint: 2 failures per call recover in the first pass; 4 failures per call error in the first pass and recover in the retry pass with no issue raised. Not verified against live PSI.
+
 ### psi-monitor: survive a stalled apt mirror in the Playwright deps step (2026-12-02)
 
 The first Boreas run after the concurrency fix failed before auditing anything: `npx playwright install-deps chromium` normally takes ~11 s but one Ubuntu mirror connection stalled for 94 s and the step's 2-minute `timeout-minutes` cancelled it. The runner image already has the Chromium libraries; the step only downloads fonts, so it hits the mirror on every run. Now the step writes an apt config first (`Acquire::http(s)::Timeout "20"`, `Acquire::Retries "3"`) so a stuck connection fails fast and retries, and the step cap is 5 minutes. Considered and not done: running the job in the `mcr.microsoft.com/playwright` container (tag must track the npm `playwright` version, which Dependabot bumps), larger runners (cost), and dropping `install-deps` (untested; only fonts are missing). Not yet verified on a real runner under a stall; the 2 Dec failure is the only reproduction.

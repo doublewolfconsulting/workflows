@@ -101,7 +101,7 @@ on:
         description: 'Pages audited in parallel (each page = 2 PSI requests: mobile + desktop)'
         required: false
         type: number
-        default: 4
+        default: 3
     secrets:
       ANTHROPIC_API_KEY:
         required: false
