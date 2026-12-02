@@ -421,6 +421,8 @@ Fetches Google PageSpeed Insights for every URL in `pages`, for both mobile and 
 
 Pages are audited `concurrency` at a time (default 3), with mobile and desktop for a page running in parallel; 15 pages take a few minutes rather than ~20. Every PSI request has a 120 s timeout. 429, 400 and 5xx responses are all retried up to 3 times (10 s / 20 s / 30 s plus jitter): Google also returns 400 when it cannot queue an analysis under load. Google's error message is logged with each retry and in the final error (any `key=` value is masked).
 
+A category Lighthouse could not score (it returns `null` when a weighted audit errors) is reported as `N/A` and logged as `NOT SCORED: <category> <strategy> - errored audits: <id (message)>`. It is not a pass or a fail, and it is not counted as 0. Before this, a `null` score became a false `0 / FAIL`.
+
 If any page falls below a threshold or its PSI call errored, all those pages are retried together after a single 45-second wait (not per-page). For a page below threshold only the failing strategy (mobile and/or desktop) is re-run; a page whose PSI call errored is re-run in full. Two consecutive failures means the regression is real.
 
 A page whose PSI call errored, or was skipped because the time budget ran out, has no scores and counts as a failure: it appears as `ERR` in the scores table and the run opens or updates a `site-health` issue. (Previously such pages counted as passing, so a total PSI outage reported "All checks passed".)
