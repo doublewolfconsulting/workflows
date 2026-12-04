@@ -18,9 +18,13 @@ and shared scripts. The primary consumer is `doublewolfconsulting/consulting.dou
 
 ## Pending tasks
 
-None.
+- **Cut the first release.** After this PR merges: tag `v1.0.0` and the floating `v1` on `main` (steps in README "Versioning"), then move the callers off `@main`: Mash (`build.yml`, `deploy.yml`, `psi-monitor.yml`, `template-sync.yml`, the four `sync-*-to-gdoc.yml`) and the DW static template. Each is a one-line change per workflow in that repo's own PR.
+
 
 ## Recently completed
+
+### Versioning introduced (2026-12-04)
+Semantic versions, `CHANGELOG.md`, README "Versioning" section (pin `@v1`, not `@main`), release steps. Baseline `1.0.0` is the state of `main` on 2026-12-03 (after #103). No tag exists yet (see Pending tasks).
 
 ### psi-monitor: unscored categories were reported as 0 (2026-12-02)
 

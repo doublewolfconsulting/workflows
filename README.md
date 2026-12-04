@@ -4,6 +4,34 @@ A collection of reusable GitHub Actions workflows.
 
 Dependabot is configured to open weekly PRs for npm and GitHub Actions version bumps.
 
+## Versioning
+
+The repo is released as one unit with [semantic versioning](https://semver.org). Every release is a git tag (`v1.2.3`) with a GitHub Release, and `CHANGELOG.md` lists what changed.
+
+Callers should pin a version, not `@main`:
+
+```yaml
+uses: doublewolfconsulting/workflows/.github/workflows/psi-monitor.yml@v1      # follows v1.x.x fixes and features
+uses: doublewolfconsulting/workflows/.github/workflows/psi-monitor.yml@v1.2.3  # exact, never moves
+```
+
+`@v1` is a floating tag that always points at the latest `v1.x.x` release. A breaking change (a renamed or removed input, a new required input or secret, changed behaviour callers rely on) is a new major (`v2`); callers move to it on their own PR. `@main` is unreleased work and can break at any time.
+
+| Change | Version | Example |
+| --- | --- | --- |
+| Bug fix, no input changes | patch | PSI retry fix |
+| New optional input or feature | minor | new `concurrency` input |
+| Removed or renamed input, new required input or secret | major | |
+
+**Releasing** (after the PR is merged to `main`; move the entry under "Unreleased" in `CHANGELOG.md` to the new version in the same PR):
+
+```bash
+git checkout main && git pull
+git tag -a v1.2.3 -m "v1.2.3" && git push origin v1.2.3
+git tag -fa v1 -m "v1" && git push -f origin v1     # move the floating major tag
+gh release create v1.2.3 --title v1.2.3 --notes-from-tag
+```
+
 ---
 
 ## PR Review
@@ -347,7 +375,7 @@ jobs:
 
   monitor:
     needs: generate-config
-    uses: doublewolfconsulting/workflows/.github/workflows/psi-monitor.yml@main
+    uses: doublewolfconsulting/workflows/.github/workflows/psi-monitor.yml@v1
     with:
       site_url: 'https://example.com'
       pages: ${{ needs.generate-config.outputs.pages }}
@@ -373,7 +401,7 @@ If you only need the homepage audited and don't need per-category thresholds, th
 ```yaml
 jobs:
   monitor:
-    uses: doublewolfconsulting/workflows/.github/workflows/psi-monitor.yml@main
+    uses: doublewolfconsulting/workflows/.github/workflows/psi-monitor.yml@v1
     with:
       site_url: 'https://example.com'
       mobile_threshold: 90
