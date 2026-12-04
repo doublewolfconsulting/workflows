@@ -23,6 +23,8 @@ uses: doublewolfconsulting/workflows/.github/workflows/psi-monitor.yml@v1.2.3  #
 | New optional input or feature | minor | new `concurrency` input |
 | Removed or renamed input, new required input or secret | major | |
 
+**Backdated history:** versions `v0.1.0` to `v1.0.0` were reconstructed from git history (the PSI monitor has its own entries in `CHANGELOG.md`). `scripts/backfill-tags.sh` creates them, each tag dated to its commit; `--push` also pushes them and creates the GitHub Releases. GitHub shows a Release's creation date, so the real date is in each tag and in the changelog heading.
+
 **Releasing** (after the PR is merged to `main`; move the entry under "Unreleased" in `CHANGELOG.md` to the new version in the same PR):
 
 ```bash
