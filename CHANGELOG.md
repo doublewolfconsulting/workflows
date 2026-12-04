@@ -26,6 +26,7 @@ First stable cut: the PSI monitor is resilient to Google API load and reports ho
 ## [0.7.0] - 2026-12-03 (`9521867`)
 
 ### psi-monitor
+- New optional input `site_audit_all_pages` (default `false`): runs the Playwright console, network and link audit on every page instead of only the homepage; findings are prefixed with the page path and links are capped at 40 (#100).
 - Pages are audited concurrently (`concurrency`, default 3), every PSI request has a timeout, and a time budget (`timeout_minutes`, default 20) means a slow run still reports. A page that errors or is skipped counts as a failure instead of passing (#100).
 
 ## [0.6.1] - 2026-11-18 (`e6e9d8e`)
