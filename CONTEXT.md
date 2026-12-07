@@ -23,6 +23,9 @@ and shared scripts. The primary consumer is `doublewolfconsulting/consulting.dou
 
 ## Recently completed
 
+### Proprietary LICENSE (2026-12-07)
+`LICENSE` added: all rights reserved, public only so client repos can call the workflows; names the Double Wolf Tools by product name (Double Wolf Site Template, Double Wolf Workflows, Double Wolf Dev Tools, current repo in brackets), the same list as the template's `LICENSE` and Mash's `NOTICE.md` (template ADR-022). `package.json` `license: UNLICENSED`. No behaviour change, so no release needed beyond the next one.
+
 ### Versioning introduced (2026-12-04)
 Semantic versions, `CHANGELOG.md`, README "Versioning" section (pin `@v1`, not `@main`), release steps. Backdated series `0.1.0` to `1.0.0` from git history, `1.0.0` = `main` on 2026-12-03 (after #103), PSI monitor entries throughout. No tag exists yet (see Pending tasks).
 

@@ -2,6 +2,7 @@
   "name": "dw-workflows",
   "type": "module",
   "private": true,
+  "license": "UNLICENSED",
   "dependencies": {
     "playwright": "^1.65.1",
     "serve": "^14.2.8"
