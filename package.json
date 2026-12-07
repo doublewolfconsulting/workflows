@@ -4,7 +4,7 @@
   "private": true,
   "license": "UNLICENSED",
   "dependencies": {
-    "playwright": "^1.65.1",
+    "playwright": "^1.65.2",
     "serve": "^14.2.8"
   }
 }
