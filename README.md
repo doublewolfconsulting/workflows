@@ -657,3 +657,7 @@ Claude is instructed to focus only on shared infrastructure (build pipeline, tes
 1. Add `ANTHROPIC_API_KEY` as a secret in the client repo.
 2. Ensure the client repo's Actions settings allow creating PRs: **Settings > Actions > General > Workflow permissions > Allow GitHub Actions to create and approve pull requests**.
 3. Add the caller workflow file above. The workflow runs on the schedule defined in the caller (quarterly recommended) and can also be triggered manually via the GitHub Actions UI.
+
+## Licence
+
+Proprietary, all rights reserved (see `LICENSE`). The repository is public only so client repositories can call its workflows; clients use them under their statement of work.

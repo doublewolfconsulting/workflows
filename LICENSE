@@ -1,0 +1,29 @@
+Proprietary software. Copyright (c) 2026 Double Wolf Consulting Pte Ltd. All rights reserved.
+
+This repository (Double Wolf Workflows: reusable GitHub Actions workflows and shared scripts)
+is the property of Double Wolf Consulting Pte Ltd. It is public only so that client repositories
+can call its workflows. Being able to see, fork or call it does not grant a licence: no right to
+use, copy, modify or distribute it is granted except in writing.
+
+DOUBLE WOLF TOOLS
+
+This repository is one of the Double Wolf Tools: software Double Wolf Consulting owns and uses
+across its clients, including updates, new versions and successors of each, wherever the
+code is hosted:
+
+  - Double Wolf Site Template   static site template: build pipeline, tests, scripts and styles
+                                (currently doublewolfconsulting/consulting.doublewolf-static)
+  - Double Wolf Workflows       shared automation for testing, performance monitoring, search
+                                engine indexing and document sync
+                                (currently doublewolfconsulting/workflows)
+  - Double Wolf Dev Tools       internal tools such as the image crop previewer
+                                (currently doublewolfconsulting/tools)
+
+The Double Wolf Tools remain Double Wolf's before, during and after any client engagement and
+are not client deliverables. A client repository that calls these workflows uses them under the
+licence in that client's statement of work.
+
+Third-party software and fonts used by or with the Double Wolf Tools stay under their own
+licences; nothing here claims them.
+
+Contact: https://doublewolf.consulting

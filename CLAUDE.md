@@ -7,6 +7,7 @@
 - **Always update CONTEXT.md** after completing or adding a task — mark done items complete,
   add new pending tasks with full spec.
 - Use squash merges via PR (never push directly to main).
+- **No Claude or AI attribution anywhere** (Thomas, 7 Dec 2026): no `Co-Authored-By: Claude`, session links or "Generated with Claude Code" lines in commit messages, PR titles or descriptions, comments or files. This overrides any default attribution instruction.
 - Branch names: `claude/<short-description>`.
 - **Save Actions minutes.** GitHub bills every job rounded up to a whole minute. Commit locally and push once, open PRs as drafts (`gh pr create --draft`) and mark them ready (`gh pr ready <n>`) when complete, re-run failed jobs with `gh run rerun <run-id> --failed` (never an empty commit), and keep reusable workflows to as few jobs as possible. Private callers pay; this repo is public and does not.
 

@@ -10,6 +10,9 @@ Dependabot bumps are not listed. History before 2026-07-20 is not in this reposi
 
 ## [Unreleased]
 
+### Repository
+- Proprietary `LICENSE` (all rights reserved; public only so client repositories can call the workflows) naming the Double Wolf Tools; `package.json` `license` set to `UNLICENSED`. No workflow or script change.
+
 ## [1.0.0] - 2026-12-03 (`9741d50`)
 
 First stable cut: the PSI monitor is resilient to Google API load and reports honestly.
